@@ -98,6 +98,28 @@ bleiben Schreiber angehalten. Kein automatisches SQL-Downgrade und keine
 geprüften Backupstand zunächst auf separatem Ziel restaurieren und einen
 bewussten Wiederherstellungs-/Übernahmeplan freigeben lassen.
 
+### Schema 10 und laufende Sicherungen
+
+Für den Übergang von Schema 9 vor dem Update API und Worker kontrolliert
+anhalten und das gemeinsame Backup mit Restoreprobe nach obigem Verfahren
+erstellen. Migration 0010 ergänzt Quellbindung und Inventarbefunde in einer
+Transaktion. Sie berechnet keine früheren Quellidentitäten und verändert keine
+bestehenden Beweisdateien oder Berichte.
+
+Altaufträge behalten ihre Befunde und Berichte. Ohne die nach Schema 10
+belegte Quellbindung kann ein Altauftrag nicht fortgesetzt werden. Bei einem
+Fortsetzungsversuch wird er protokolliert gesperrt. Danach kann derselbe
+Fall einen eigenen neuen Sicherungslauf erhalten. Eine iCloud-Sitzung, deren
+Anmeldung zwischenzeitlich erneuert wurde, erfordert ebenfalls einen neuen
+Lauf, weil der bestehende Adapter keine stabile Apple-Konto-ID liefert.
+
+Bei einem Fehler vor Abschluss der Migration bleibt Schema 9 transaktional
+erhalten. Nach erfolgreicher Migration bleibt Schema 10 maßgeblich. Für einen
+Rückfall auf Schema 9 das vorher geprüfte Backup auf einem separaten Ziel
+wiederherstellen. Zwischenzeitlich unter Schema 10 erfasste Dateien und
+Befunde separat erhalten. Kein direktes Downgrade und kein Zurückschreiben
+über aktuelle Fälle.
+
 ## Wiederherstellung eines ausdrücklich gewählten Laborordners
 
 Bei `storage_mode=directory` ist die Konfiguration zusätzlich an die Dateisystem-UUID gebunden. Auf einem neuen Zielserver diese Kennung nicht blind aus dem alten System übernehmen: das administrativ freigegebene, leere Zielfilesystem auswählen, dessen UUID prüfen und die wiederhergestellte Konfiguration gezielt daran anpassen. Bei Umzug auf einen eigenen eingebundenen Datenträger die Speicherart entsprechend auf `mount` setzen. Die wiederhergestellte `.fca-volume-id` und die Konfiguration müssen weiterhin zusammenpassen. Keine vorhandenen Zieldaten überschreiben und keine Datenträger formatieren. Erst nach kontrollierter Wiederherstellung die Diagnose ausführen und Dienste starten. Der Installer hebt diese Schutzprüfungen nicht automatisch auf.

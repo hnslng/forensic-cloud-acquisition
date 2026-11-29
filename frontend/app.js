@@ -419,7 +419,7 @@ function renderClouds() {
     statusColumn.append(
       node(
         "span",
-        job ? jobLabels[job.status] : connectionLabel,
+        job ? (job.source_blocked ? "Gesperrt" : jobLabels[job.status]) : connectionLabel,
         "status-badge " +
           ((job ? job.status === "completed" : connectionStatus === "connected")
             ? "status-success"
@@ -507,14 +507,19 @@ function renderClouds() {
       history.addEventListener("click",()=>showAcquisitionHistory(account).catch(error=>message(error.message)));
       actions.append(history);
     }
-    if (job && activeCase.can_edit && ["queued","running","pausing","paused","failed"].includes(job.status)) {
+    if (job && !job.source_blocked && activeCase.can_edit && ["queued","running","pausing","paused","failed"].includes(job.status)) {
       const action = ["queued","running"].includes(job.status) ? "pause" : "resume";
       const control = node("button", job.status === "pausing" ? "Wird angehalten …" : action === "pause" ? "Pausieren" : "Fortsetzen");
       control.disabled = job.status === "pausing";
       control.addEventListener("click", async () => {
+        const caseId = activeCase.id;
         control.disabled = true;
-        try { await api("/cases/"+activeCase.id+"/acquisitions/"+job.id+"/"+action,{method:"POST",body:"{}"}); await refreshActive(activeCase.id); }
-        catch(error) { message(error.message); control.disabled=false; }
+        try { await api("/cases/"+caseId+"/acquisitions/"+job.id+"/"+action,{method:"POST",body:"{}"}); await refreshActive(caseId); }
+        catch(error) {
+          message(error.message);
+          control.disabled = false;
+          await refreshActive(caseId).catch(() => {});
+        }
       });
       actions.append(control);
     }
@@ -1131,7 +1136,7 @@ async function showAcquisitionHistory(account){
   const labels={queued:"Wartet",running:"Läuft",pausing:"Wird pausiert",paused:"Pausiert",failed:"Fehlgeschlagen",incomplete:"Unvollständig",completed:"Abgeschlossen"};
   for(const job of jobs.filter(job=>job.account_id===account.id)){
     const row=node("article",undefined,"history-entry");
-    row.append(node("h3",({drive:"Dateien",photos:"Fotos",both:"Drive und Fotos",calendar:"Kalender"}[job.category])+" · "+labels[job.status]),node("p",new Date(job.created_at).toLocaleString("de-AT")+" · "+formatBytes(job.bytes_done)),node("code",job.id));
+    row.append(node("h3",({drive:"Dateien",photos:"Fotos",both:"Drive und Fotos",calendar:"Kalender"}[job.category])+" · "+(job.source_blocked ? "Gesperrt" : labels[job.status])),node("p",new Date(job.created_at).toLocaleString("de-AT")+" · "+formatBytes(job.bytes_done)),node("code",job.id));
     if(job.reason)row.append(node("p",job.reason));
     if(!["queued","running","pausing"].includes(job.status)){
       for(const [kind,label] of [["bericht","Sicherungsbericht"],["dateien","Dateien und Prüfsummen"]]){

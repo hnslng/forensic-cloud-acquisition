@@ -115,7 +115,13 @@ class RcloneFiles(AppleDownload):
         return token['access_token']
 
     def identity(self):
-        return self.web.identity()
+        identity=self.web.identity()
+        if self.provider=='microsoft':
+            drive=self.web.json(self.web.base+'/me/drive?$select=id,driveType')
+            current=self._rpc('config/get',{'name':self.remote})
+            if drive.get('id')==current.get('drive_id') and drive.get('driveType')==current.get('drive_type'):
+                identity.update(drive_id=drive.get('id'),drive_type=drive.get('driveType'))
+        return identity
 
     @property
     def throttled_until(self):
@@ -138,6 +144,7 @@ class RcloneFiles(AppleDownload):
         return super()._rpc(endpoint,payload)
 
     def inventory(self,category,scope=''):
+        self.web.inventory_finding=self.inventory_finding
         yield from self.web.inventory(category,scope)
 
     @property

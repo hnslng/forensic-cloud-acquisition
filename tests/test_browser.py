@@ -505,3 +505,19 @@ def test_progress_with_unknown_google_export_sizes(page):
     render({**job, 'status':'completed', 'files_done':17, 'md5_done':17})
     expect(bar).to_have_attribute('aria-valuenow','100')
     assert bar.locator('.progress-fill').evaluate('(el) => el.style.background') == 'rgb(71, 184, 129)'
+
+
+def test_source_blocked_job_offers_a_new_run_without_resume(page):
+    create_case(page)
+    add_cloud(page, 'microsoft', 'Synthetic Microsoft source')
+    job = {'id': 'synthetic-run', 'status': 'failed', 'category': 'drive',
+           'source_blocked': True, 'reason': 'Cloud-Quellidentität weicht vom Laufbeginn ab.'}
+    page.evaluate("""job => {
+        Object.assign(cloudList[0], {acquisition: job, can_acquire: true});
+        renderClouds();
+    }""", job)
+    card = page.locator('.cloud-card')
+    expect(card.locator('.status-badge')).to_have_text('Gesperrt')
+    expect(card.get_by_role('button', name='Fortsetzen')).to_have_count(0)
+    expect(card.get_by_role('button', name='Sicherung starten')).to_be_enabled()
+    expect(card.locator('.acquisition-info')).to_contain_text('Quellidentität')

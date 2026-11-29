@@ -343,7 +343,8 @@ def migrations(release):
     env = dict(os.environ, FCA_PROJECT_ROOT=str(release), FCA_SECRET_ROOT='/etc/fca/secrets',
                FCA_COMPOSE_ENV=str(ENV), FCA_COMPOSE_FILE=str(COMPOSE))
     result = subprocess.run([sys.executable, str(release / 'scripts/configure_phase1_database.py')], env=env, capture_output=True)
-    if result.returncode or sql('SELECT max(version) FROM schema_migrations;') != '9':
+    schema = json.loads((release / 'manifest.json').read_text())['schema']
+    if result.returncode or sql('SELECT max(version) FROM schema_migrations;') != str(schema):
         raise Refused('Datenbankmigration fehlgeschlagen. Dienste bleiben angehalten; geprüftes Backup verwenden.')
     if sql("SELECT count(*) FROM users WHERE role='admin';") == '0':
         # Secret bind exists only for this short-lived bootstrap container.
@@ -621,7 +622,7 @@ def diagnose(config):
     check('Debian, Ressourcen, private IP und HTTPS-Dateien', lambda: preflight(config))
     check('Gesperrte Debian-Paketversionen', _dependency_versions)
     check('Dienste und Container', lambda: _services())
-    check('Datenbankschema', lambda: sql('SELECT max(version) FROM schema_migrations;') == '9')
+    check('Datenbankschema', lambda: sql('SELECT max(version) FROM schema_migrations;') == str(json.loads((CURRENT / 'manifest.json').read_text())['schema']))
     check('Schlüssel vorhanden und geschützt', _secrets_secure)
     check('Cloud-Zustand und Schreibrechte', lambda: _permissions(config))
     check('Private Bindung und interne Datenbank', lambda: _bindings(config))

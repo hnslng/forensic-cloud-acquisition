@@ -5,6 +5,9 @@ from pathlib import Path
 import re
 import subprocess
 
+SCHEMA_VERSION = 10
+
+
 class Refused(RuntimeError):
     pass
 
@@ -52,7 +55,7 @@ def verify(directory, trusted_key):
         raise Refused('Nicht unterstütztes Releaseformat.')
     if manifest.get('architecture') != 'amd64':
         raise Refused('Dieses Paket unterstützt nur amd64.')
-    if manifest.get('schema') != 9:
+    if manifest.get('schema') not in (9, SCHEMA_VERSION):
         raise Refused('Für diese Schemaversion ist ein geprüftes Installationswerkzeug erforderlich.')
     for field in ('app_image', 'database_image'):
         if not re.fullmatch(r'sha256:[0-9a-f]{64}', manifest.get(field, '')):
@@ -97,7 +100,7 @@ def write_manifest(directory, version, app_image, database_image, dependencies, 
             raise Refused('Kein Link im Release erlaubt.')
         if path.is_file() and path.relative_to(directory).as_posix() not in ('manifest.json', 'manifest.sig'):
             files[path.relative_to(directory).as_posix()] = {'size': path.stat().st_size, 'sha256': sha256(path)}
-    value = dict(format=1, version=version, architecture='amd64', schema=9,
+    value = dict(format=1, version=version, architecture='amd64', schema=SCHEMA_VERSION,
                  source_revision=source, app_image=app_image, database_image=database_image,
                  dependencies=dependencies, files=files)
     (directory / 'manifest.json').write_text(json.dumps(value, sort_keys=True, indent=2) + '\n')

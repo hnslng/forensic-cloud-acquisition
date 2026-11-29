@@ -495,9 +495,15 @@ def control_acquisition(case_id:UUID,job_id:UUID,action:Literal['pause','resume'
     if action=='pause' and row['status'] not in ('queued','running','pausing'): raise HTTPException(409,'Nur wartende oder laufende Sicherungen können pausiert werden.')
     if action=='resume' and row['status'] not in ('paused','failed','incomplete'): raise HTTPException(409,'Sicherung wird noch verarbeitet.')
     if action=='resume':
-        evidence.space(acquisitions.settings(conn)['reserve_bytes'])
+        if row['source_blocked']:
+            raise HTTPException(409,'Die Quellbindung dieses Laufs ist gesperrt. Bitte einen neuen Sicherungslauf starten.')
+        if row['source_identity'] is None:
+            acquisitions.provenance.block_source(conn,row,acquisitions.provenance.LEGACY_SOURCE,user)
+            conn.commit()
+            raise HTTPException(409,acquisitions.provenance.LEGACY_SOURCE)
         if row['status']=='incomplete':
             raise HTTPException(409,'Unvollständigen Umfang über einen neuen Sicherungslauf erneut erfassen.')
+        evidence.space(acquisitions.settings(conn)['reserve_bytes'])
     new='pausing' if action=='pause' and row['status']=='running' else ('paused' if action=='pause' else 'queued')
     try:
         with conn.transaction():
@@ -553,11 +559,13 @@ def oauth_callback():
 @app.post('/api/oauth/complete')
 def oauth_complete(body:OAuthComplete,user=Depends(identity),conn=Depends(connection,scope='function')):
     _,account=any_cloud_access(conn,user,body.case_id,body.account_id)
-    idle_account(conn,body.account_id)
     if account['provider'] not in ('google','microsoft'): raise HTTPException(422,'Ungültiger Anbieter.')
-    conn.commit()
-    try: result=oauth.complete(account['provider'],body.case_id,body.account_id,user['id'],body.state,body.code,session_id=user['csrf_hash'])
-    except ProviderError as error: raise HTTPException(409,str(error)) from None
+    with acquisitions.provenance.account_guard(body.account_id) as held:
+        if not held: raise HTTPException(409,'Für dieses Konto läuft bereits eine Sicherung oder Anmeldung.')
+        idle_account(conn,body.account_id)
+        conn.commit()
+        try: result=oauth.complete(account['provider'],body.case_id,body.account_id,user['id'],body.state,body.code,session_id=user['csrf_hash'])
+        except ProviderError as error: raise HTTPException(409,str(error)) from None
     any_cloud_access(conn,user,body.case_id,body.account_id)
     audit(conn,user,'cloud_login_completed',body.case_id,details={'account_id':str(body.account_id)})
     return result
