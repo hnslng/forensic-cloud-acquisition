@@ -1,5 +1,10 @@
 # Änderungen
 
+## Testkorrekturen – Entwicklungszweig – 2026-12-30
+
+- Test der Quellsperre im neuen Prozess: Speicherplatzprüfung wie in den übrigen Tests ersetzt. Der 32-MiB-Testspeicher pausierte den Lauf zuvor vor dem Quellvergleich; die Sperre im Programm ist unverändert. Zusätzlich werden Status und erhaltene Quellbindung geprüft.
+- Paketsatz für den Installer wird aus einem festen Zeitpunkt des offiziellen Debian-Archivs geladen und bleibt nach Debian-Aktualisierungen abrufbar. Paketversionen unverändert.
+
 ## Kurzer geprüfter Installationsstart – installer-v1 – 2026-10-22
 
 - Kurzer Download-/Prüf-/Start-Aufruf gut sichtbar am Anfang der README.

@@ -13,6 +13,7 @@ from unittest.mock import patch
 from infrastructure.installer.package import Refused, safe_relative, sha256, verify, verify_exact, write_manifest
 from infrastructure.installer import manager
 from scripts.build_install_package import export_archive, copy_tracked
+from scripts import collect_install_dependencies as collector
 
 
 class SignedPackageTests(unittest.TestCase):
@@ -101,6 +102,43 @@ class SignedPackageTests(unittest.TestCase):
         subprocess.run(['openssl','genpkey','-algorithm','ED25519','-out',str(other)], check=True, capture_output=True)
         subprocess.run(['openssl','pkey','-in',str(other),'-pubout','-out',str(self.public)], check=True, capture_output=True)
         with self.assertRaises(Refused): verify(self.package, self.public)
+
+
+
+class DependencySourceTests(unittest.TestCase):
+    """The locked Debian set must stay resolvable and authenticated; no network."""
+    def test_locked_snapshot_is_fixed_signed_official_archive(self):
+        lock = json.loads(Path('infrastructure/installer/debian13-amd64.lock.json').read_text())
+        lines = collector.snapshot_sources(lock['apt_snapshot']).splitlines()
+        self.assertEqual(len(lines), 2)
+        for line in lines:
+            self.assertIn('https://snapshot.debian.org/archive/debian', line)
+            self.assertIn('/' + lock['apt_snapshot'] + ' trixie', line)
+            self.assertIn('signed-by=/usr/share/keyrings/debian-archive-keyring.gpg', line)
+            self.assertNotIn('trusted', line)
+            self.assertNotIn('allow-', line)
+
+    def test_moving_or_injected_snapshot_refused(self):
+        for value in (None, '', 'latest', '20261022', '20261022T000000Z/../x', '20261022T000000Z\ndeb http://evil.test x y'):
+            with self.subTest(value=value), self.assertRaises(ValueError): collector.snapshot_sources(value)
+
+    def test_every_apt_call_uses_only_the_snapshot_with_exact_versions(self):
+        lock = json.loads(Path('infrastructure/installer/debian13-amd64.lock.json').read_text())
+        calls = []
+        def record(command, **_):
+            source = next(v.split('=',1)[1] for v in command if v.startswith('Dir::Etc::sourcelist='))
+            self.assertEqual(Path(source).read_text(), collector.snapshot_sources(lock['apt_snapshot']))
+            calls.append(command)
+        with tempfile.TemporaryDirectory() as temporary, patch.object(collector.subprocess, 'check_call', side_effect=record), \
+                patch('sys.argv', ['collect', '--output', str(Path(temporary)/'debs')]), patch('builtins.print'):
+            collector.main()
+        self.assertEqual([next(v for v in c if v in ('update','install','download')) for c in calls], ['update','install','download'])
+        pinned = [k+'='+v for k, v in lock['direct_packages'].items()]
+        for command in calls:
+            self.assertIn('Dir::Etc::sourceparts=/dev/null', command)
+            self.assertTrue(any(v.startswith('Dir::State::lists=') for v in command))
+            self.assertFalse([v for v in command if 'unauthenticated' in v.lower() or 'insecure' in v.lower()])
+        for command in calls[1:]: self.assertEqual(command[-len(pinned):], pinned)
 
 
 class ConfigurationTests(unittest.TestCase):

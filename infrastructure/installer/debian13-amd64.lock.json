@@ -5,6 +5,7 @@
     "url": "https://cloud.debian.org/images/cloud/trixie/20261017-2634/debian-13-genericcloud-amd64-20261017-2634.qcow2",
     "sha512": "ec584ccabfef7120b4c4f7482adf0e615894d9292cedec446b64194b951ebe5dd97c336b5dcbae458333764b0edd516334506017f33c4f2020ef8d38b569ffe3"
   },
+  "apt_snapshot": "20261022T000000Z",
   "direct_packages": {
     "docker.io": "26.1.5+dfsg1-9+deb13u1",
     "docker-cli": "26.1.5+dfsg1-9+deb13u1",

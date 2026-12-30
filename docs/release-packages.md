@@ -30,8 +30,15 @@ des vertrauenswürdigen Schlüssels ist ein eigener administrativer Vorgang.
    wird dabei nicht verändert. Alle aufgelösten Versionen und Dateien werden
    in das signierte Release übernommen. Dies geschieht **nur beim
    Releasebau**, niemals auf einem Behördenserver. Das Ausgangsimage muss dem
-   dokumentierten frischen Testimage entsprechen. Sicherheitsaktualisierungen
-   der Lockdatei erfordern erneute Abnahme; keine unsignierten APT-Quellen.
+   dokumentierten frischen Testimage entsprechen. Als Quelle dient ausschließlich
+   das offizielle Debian-Archiv `snapshot.debian.org` zu dem in der Lockdatei
+   unter `apt_snapshot` festgelegten Zeitpunkt. So bleiben die festgelegten
+   Versionen auch nach Debian-Aktualisierungen abrufbar. Signaturen und
+   Prüfsummen werden weiterhin geprüft; nur das Ablaufdatum der alten
+   Paketlisten wird für diese Quelle nicht ausgewertet. **Der feste Zeitpunkt
+   enthält keine späteren Sicherheitsaktualisierungen.** Vor jedem neuen Release
+   deshalb `apt_snapshot` und `direct_packages` gemeinsam bewusst anheben und
+   erneut abnehmen; keine unsignierten APT-Quellen.
 3. Runtimeimage aus dem geprüften Commit bauen. Basisimages sind auf Digests
    fixiert. Die Python-Versionen und SHA-256-Wheelhashes liegen unter `backend/`
    fest; der Runtimebuild akzeptiert ausschließlich passende Binärwheels mit
