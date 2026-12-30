@@ -247,10 +247,13 @@ def test_fresh_worker_revalidates_source_after_api_resume(storage, monkeypatch):
     program = """
 from contextlib import contextmanager
 from sys import argv
-from backend import acquisitions
+from backend import acquisitions, evidence
 from test_acquisition_provenance import MicrosoftSource
 from test_acquisitions import row
 
+# The storage fixture's free-space stub does not reach this fresh process. The
+# 32 MiB test tmpfs would pause the run before its source is ever compared.
+evidence.space = lambda *_: None
 fixture = MicrosoftSource(row({'id': argv[1]}), user='source-B')
 @contextmanager
 def source(*args):
@@ -261,7 +264,10 @@ assert not fixture.inventory_calls and not fixture.downloads
 """
     env = dict(os.environ, PYTHONPATH=os.pathsep.join((os.getcwd(), os.path.abspath('tests'), os.environ.get('PYTHONPATH',''))))
     subprocess.run([sys.executable,'-c',program,job['id']],env=env,timeout=15,check=True)
-    assert row(job)['source_blocked']
+    current = row(job)
+    assert current['source_blocked'], current['reason']
+    assert current['status'] == 'failed'
+    assert current['source_identity']['id'] == 'source-A'
     assert files_and_reports(job) == previous
 
 
