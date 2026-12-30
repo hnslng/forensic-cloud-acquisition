@@ -9,6 +9,7 @@
 
 - Debian-Paketsatz auf den Archivstand 30.12.2026 angehoben, einschließlich Sicherheitsaktualisierungen für OpenSSL, nginx, containerd und runc; neues datiertes Testimage. Abnahme in der frischen VM steht aus.
 - Startbefehle künftiger Releases verlangen keine festen Versionen der Debian-Hilfspakete mehr. Prüfsummen, FCA-Signaturen und APT-Prüfung bleiben Pflicht.
+- Neuere Debian-Pakete auf dem Server stoppen Installation, Update und Diagnose nicht mehr. Sie bleiben installiert und werden mit geprüfter und installierter Version gemeldet; ältere oder fehlende Pakete gelten weiterhin als Abweichung.
 - Kurzer Startbefehl und Startskript werden je Release erzeugt. Nichts signiert oder veröffentlicht; `v0.6.0-rc.1` und `installer-v1` unverändert.
 
 ## Kurzer geprüfter Installationsstart – installer-v1 – 2026-10-22

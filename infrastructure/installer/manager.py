@@ -206,23 +206,45 @@ def _is_ip(value):
         return False
 
 
+def dependency_state(item):
+    """Compare one host package with the tested version: exact, newer, older or missing."""
+    result = subprocess.run(['dpkg-query', '-W', '-f=${db:Status-Status} ${Version}', item['name']], capture_output=True)
+    status, _, installed = result.stdout.decode().strip().partition(' ')
+    if result.returncode or not installed or status in ('not-installed', 'config-files'):
+        return 'missing', ''
+    if installed == item['version']:
+        return ('exact' if status == 'installed' else 'older'), installed
+    if subprocess.run(['dpkg', '--compare-versions', installed, 'gt', item['version']]).returncode:
+        return 'older', installed
+    if status != 'installed':
+        raise Refused('Neueres Paket ist unvollständig installiert: ' + item['name'] + '. Zuerst dpkg/APT am Server abschließen.')
+    return 'newer', installed
+
+
+def newer_notice(item, installed):
+    return {'package': item['name'], 'installed': installed, 'tested': item['version']}
+
+
+def print_newer(notices):
+    if notices:
+        print('Hinweis: Diese Debian-Pakete sind neuer als der mit FCA geprüfte Stand. Sie bleiben unverändert:')
+        for item in notices:
+            print('  ' + item['package'] + ': installiert ' + item['installed'] + ', geprüft ' + item['tested'])
+
+
 def install_dependencies(package, manifest):
     # All direct AND resolved transitive .debs are contained in the signed package.
     # Never apt update, add a repository, download a script or choose a candidate here.
+    # Newer host packages (Debian security updates) stay and are reported, never downgraded.
     missing = []
+    newer = []
     for item in manifest['dependencies']:
-        result = subprocess.run(['dpkg-query', '-W', '-f=${db:Status-Status} ${Version}', item['name']], capture_output=True)
-        if result.returncode == 0 and result.stdout.strip():
-            status, installed = result.stdout.decode().split(' ',1)
-            if installed != item['version']:
-                newer = subprocess.run(['dpkg', '--compare-versions', installed, 'gt', item['version']]).returncode == 0
-                if newer:
-                    raise Refused('Neuere installierte Abhängigkeit: ' + item['name'] + '. Kein automatisches Downgrade.')
-                missing.append(str(package / item['file']))
-            elif status != 'installed':
-                missing.append(str(package / item['file']))
-        else:
+        state, installed = dependency_state(item)
+        if state == 'newer':
+            newer.append(newer_notice(item, installed))
+        elif state != 'exact':
             missing.append(str(package / item['file']))
+    print_newer(newer)
     if missing:
         # --no-download only consumes cached archives, including local .deb inputs.
         # Keep this mutable APT cache outside the signed release directory.
@@ -556,10 +578,14 @@ def update(args):
     release = materialize(package, manifest)
     verify_exact(release, args.trusted_key, manifest)
     # OS dependency changes are deliberately not part of an application update.
+    newer = []
     for dep in manifest['dependencies']:
-        installed = run(['dpkg-query', '-W', '-f=${Version}', dep['name']]).decode()
-        if installed != dep['version']:
+        state, installed = dependency_state(dep)
+        if state == 'newer':
+            newer.append(newer_notice(dep, installed))
+        elif state != 'exact':
             raise Refused('Betriebssystemabhängigkeiten müssen vor dem Update separat abgeglichen werden.')
+    print_newer(newer)
     load_images(release, manifest)
     old_release = CURRENT.resolve()
     old_compose = COMPOSE.read_text()
@@ -607,7 +633,10 @@ def diagnose(config):
             result = action()
             if result is False:
                 raise Refused('Prüfung fehlgeschlagen.')
-            checks.append({'check': name, 'ok': True})
+            entry = {'check': name, 'ok': True}
+            if isinstance(result, list) and result:
+                entry['newer_than_tested'] = result
+            checks.append(entry)
         except Exception as error:
             entry = {'check': name, 'ok': False, 'error_type': type(error).__name__}
             if isinstance(error, HTTPError):
@@ -620,7 +649,7 @@ def diagnose(config):
     check('Installierte Release-Signatur und Dateiintegrität', lambda: verify(CURRENT.resolve(), TRUST))
     check('Sicherungsdatenträger und Kennung', lambda: mounted_evidence(config))
     check('Debian, Ressourcen, private IP und HTTPS-Dateien', lambda: preflight(config))
-    check('Gesperrte Debian-Paketversionen', _dependency_versions)
+    check('Debian-Pakete mindestens auf geprüftem Stand', _dependency_versions)
     check('Dienste und Container', lambda: _services())
     check('Datenbankschema', lambda: sql('SELECT max(version) FROM schema_migrations;') == str(json.loads((CURRENT / 'manifest.json').read_text())['schema']))
     check('Schlüssel vorhanden und geschützt', _secrets_secure)
@@ -640,11 +669,14 @@ def diagnose(config):
 
 def _dependency_versions():
     manifest = json.loads((CURRENT / 'manifest.json').read_text())
+    newer = []
     for item in manifest['dependencies']:
-        actual = run(['dpkg-query','-W','-f=${db:Status-Status} ${Version}',item['name']]).decode()
-        if actual != 'installed ' + item['version']:
+        state, installed = dependency_state(item)
+        if state == 'newer':
+            newer.append(newer_notice(item, installed))
+        elif state != 'exact':
             return False
-    return True
+    return newer
 
 
 def _secrets_secure():

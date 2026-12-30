@@ -256,6 +256,81 @@ class StorageTests(unittest.TestCase):
         self.assertFalse(manager.empty_volume(self.path))
 
 
+class DependencyPolicyTests(unittest.TestCase):
+    """Newer Debian packages stay and are reported; older or missing ones never pass."""
+    ITEMS = [dict(name=n, version='2', file='debs/'+n+'.deb') for n in ('openssl','nginx')]
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(); self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name).resolve()
+        (self.root/'debs').mkdir()
+        for item in self.ITEMS: (self.root/item['file']).write_text(item['name'])
+        self.manifest = {'dependencies': self.ITEMS, 'files': {i['file']: {'sha256': sha256(self.root/i['file'])} for i in self.ITEMS}}
+        (self.root/'manifest.json').write_text(json.dumps(self.manifest))
+
+    def host(self, **installed):
+        def execute(command, **_):
+            if command[0] == 'dpkg-query':
+                value = installed.get(command[-1])
+                return subprocess.CompletedProcess(command, 0 if value else 1, (value or '').encode(), b'')
+            self.assertEqual((command[0], command[1], command[3]), ('dpkg','--compare-versions','gt'))
+            return subprocess.CompletedProcess(command, 0 if int(command[2]) > int(command[4]) else 1)
+        return patch.object(manager.subprocess, 'run', side_effect=execute)
+
+    def install(self, **installed):
+        calls, output = [], []
+        with self.host(**installed), patch.object(manager,'run',side_effect=lambda c,**_: calls.append(c) or b''), \
+                patch.object(manager,'directory',return_value=self.root), patch.object(manager,'write'), \
+                patch.object(manager,'Path',side_effect=lambda *p: Path(self.root/'absent') if str(p[0]).startswith(('/usr/sbin','/etc/nginx')) else Path(*p)), \
+                patch('pathlib.Path.unlink'), patch('builtins.print',side_effect=output.append):
+            manager.install_dependencies(self.root, self.manifest)
+        return [c for c in calls if c[0] == 'apt-get'], '\n'.join(output)
+
+    def test_newer_package_is_kept_and_reported(self):
+        apt, output = self.install(openssl='installed 3', nginx='installed 2')
+        self.assertEqual(apt, [])
+        self.assertIn('openssl: installiert 3, geprüft 2', output)
+        self.assertNotIn('nginx', output)
+
+    def test_only_older_or_missing_packages_are_installed(self):
+        for nginx in ('installed 1', None, 'config-files 3', 'half-configured 2'):
+            with self.subTest(nginx=nginx):
+                apt, _ = self.install(openssl='installed 3', nginx=nginx)
+                self.assertEqual(len(apt), 1)
+                self.assertEqual([v for v in apt[0] if v.endswith('.deb')], [str(self.root/'nginx.deb')])
+                self.assertIn('--no-remove', apt[0]); self.assertIn('--no-download', apt[0])
+                self.assertNotIn('--allow-downgrades', apt[0])
+
+    def test_half_installed_newer_package_is_refused(self):
+        with self.assertRaises(Refused): self.install(openssl='half-configured 3', nginx='installed 2')
+
+    def test_diagnosis_reports_newer_but_fails_for_older_or_missing(self):
+        with patch.object(manager,'CURRENT',self.root):
+            with self.host(openssl='installed 2', nginx='installed 2'): self.assertEqual(manager._dependency_versions(), [])
+            with self.host(openssl='installed 3', nginx='installed 2'):
+                self.assertEqual(manager._dependency_versions(), [{'package':'openssl','installed':'3','tested':'2'}])
+            for nginx in ('installed 1', None, 'half-configured 2'):
+                with self.subTest(nginx=nginx), self.host(openssl='installed 3', nginx=nginx):
+                    self.assertIs(manager._dependency_versions(), False)
+
+    def test_diagnosis_report_shows_deviation_without_failing(self):
+        names = ('verify','mounted_evidence','preflight','_services','_secrets_secure','_permissions','_bindings','_https','run')
+        notice = [{'package':'openssl','installed':'3','tested':'2'}]
+        (self.root/'manifest.json').write_text(json.dumps(dict(self.manifest, schema=10)))
+        meminfo = 'MemTotal: 1 kB\nMemAvailable: 1 kB\n'
+        original = Path.read_text
+        def read(path, *a, **k): return meminfo if str(path) == '/proc/meminfo' else original(path, *a, **k)
+        for value, passes in ((notice, True), (False, False)):
+            with self.subTest(value=value), patch.multiple(manager, **{n: (lambda *a, **k: True) for n in names}), \
+                    patch.object(manager,'CURRENT',self.root), patch.object(manager,'sql',return_value='10'), \
+                    patch.object(manager,'_dependency_versions',return_value=value), patch.object(Path,'read_text',read), patch('builtins.print'):
+                if passes:
+                    report = manager.diagnose({'evidence_root':str(self.root)})
+                    self.assertEqual([c['newer_than_tested'] for c in report['checks'] if 'newer_than_tested' in c], [notice])
+                else:
+                    with self.assertRaises(Refused): manager.diagnose({'evidence_root':str(self.root)})
+
+
 class ServiceDiagnosisTests(unittest.TestCase):
     def test_remote_docker_context_cannot_redirect_maintenance(self):
         with patch.dict(os.environ, {'DOCKER_HOST':'tcp://other-server:2376','DOCKER_CONTEXT':'remote','DOCKER_TLS_VERIFY':'1','DOCKER_CERT_PATH':'/private/remote'}):

@@ -103,9 +103,11 @@ Abläufe gedacht und überspringt keine Sicherheitsprüfungen.
 Der Installer prüft Release-Signatur und SHA-256 aller Dateien, lädt ausschließlich
 enthaltene Images mit fixierter Inhalts-ID und installiert die enthaltenen,
 versionsgebundenen Debian-Pakete ohne Netzwerkdownload. Fehlende Pakete werden
-installiert; ältere auf den geprüften Stand aktualisiert. Neuere abweichende
-Pakete werden nicht heruntergestuft: hier ist ein neues geprüftes Paket bzw.
-ein administrativer Abgleich nötig. Fremde Paketquellen werden nicht hinzugefügt. APT darf keine vorhandenen Pakete
+installiert; ältere auf den geprüften Stand aktualisiert. Neuere Pakete, etwa aus
+Debian-Sicherheitsupdates, bleiben unverändert installiert. Der Installer und die
+Diagnose (`newer_than_tested`) nennen dann installierte und geprüfte Version. Diese
+Kombination wurde nicht genau so abgenommen; die Herkunft neuerer Pakete prüft FCA
+nicht. Nur vertrauenswürdige Debian-Quellen verwenden. Fremde Paketquellen werden nicht hinzugefügt. APT darf keine vorhandenen Pakete
 entfernen; Konflikte stoppen die Installation. Wartungsbefehle und der
 Systemdienst verwenden ausdrücklich den lokalen Docker-Socket, unabhängig von
 einem eventuell zuvor ausgewählten entfernten Docker-Kontext.
@@ -165,9 +167,9 @@ Downloads werden kontrolliert gestoppt und über die bestehende dauerhafte
 Warteschlange wiederaufgenommen; manuell pausierte Aufträge bleiben pausiert.
 Keine Cloud-Anmeldung oder Sicherung wird durch den Installer neu angelegt.
 
-Updates verändern keine Betriebssystemabhängigkeiten nebenbei. Falls diese vom
-neuen Paket abweichen, muss der Administrator die Plattformwartung separat
-planen. Alte Programmstände und Backups bleiben erhalten; kein automatisches
+Updates verändern keine Betriebssystemabhängigkeiten nebenbei. Sind diese
+älter als im neuen Paket oder fehlen sie, hält das Update an; der Administrator
+plant die Plattformwartung separat. Neuere Pakete werden gemeldet und bleiben. Alte Programmstände und Backups bleiben erhalten; kein automatisches
 Pruning von Sicherungen oder Images.
 
 [Backup, Wiederherstellung und Rollback](backup-restore-rollback.md) ·
