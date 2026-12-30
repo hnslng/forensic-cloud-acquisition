@@ -5,6 +5,12 @@
 - Test der Quellsperre im neuen Prozess: Speicherplatzprüfung wie in den übrigen Tests ersetzt. Der 32-MiB-Testspeicher pausierte den Lauf zuvor vor dem Quellvergleich; die Sperre im Programm ist unverändert. Zusätzlich werden Status und erhaltene Quellbindung geprüft.
 - Paketsatz für den Installer wird aus einem festen Zeitpunkt des offiziellen Debian-Archivs geladen und bleibt nach Debian-Aktualisierungen abrufbar. Paketversionen unverändert.
 
+## Vorbereitung v0.6.0-rc.2 – Entwicklungszweig – 2026-12-30
+
+- Debian-Paketsatz auf den Archivstand 30.12.2026 angehoben, einschließlich Sicherheitsaktualisierungen für OpenSSL, nginx, containerd und runc; neues datiertes Testimage. Abnahme in der frischen VM steht aus.
+- Startbefehle künftiger Releases verlangen keine festen Versionen der Debian-Hilfspakete mehr. Prüfsummen, FCA-Signaturen und APT-Prüfung bleiben Pflicht.
+- Kurzer Startbefehl und Startskript werden je Release erzeugt. Nichts signiert oder veröffentlicht; `v0.6.0-rc.1` und `installer-v1` unverändert.
+
 ## Kurzer geprüfter Installationsstart – installer-v1 – 2026-10-22
 
 - Kurzer Download-/Prüf-/Start-Aufruf gut sichtbar am Anfang der README.

@@ -1,8 +1,11 @@
 """Signed online bootstrap trust and guided setup tests; synthetic artifacts only."""
+import hashlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import tarfile
@@ -54,6 +57,35 @@ class BootstrapTests(unittest.TestCase):
         self.assertNotIn('/latest/',command)
         self.assertNotIn('Authorization',command)
         subprocess.run(['bash','-n'],input=command.split('\n\n')[1].encode(),check=True)
+
+    def test_start_commands_survive_debian_updates_without_losing_checksums(self):
+        out=self.root/'bootstrap'
+        starter=(out/'start.sh').read_text(); short=(out/'START.txt').read_text(); full=(out/'INSTALL.txt').read_text()
+        self.assertNotIn('__FCA_',starter)
+        self.assertIn("EXPECTED = '"+hashlib.sha256((out/'fca-bootstrap.py').read_bytes()).hexdigest()+"'",starter)
+        self.assertIn(hashlib.sha256((out/'start.sh').read_bytes()).hexdigest()+'  start.sh" | sha256sum -c - &&',short)
+        self.assertIn('/releases/download/v0.6.0-test.1/start.sh',short)
+        self.assertNotIn('latest',short)
+        for text in (starter,short,full):
+            installs=re.findall(r'apt-get install[^\n;]*',text)
+            self.assertEqual(len(installs),1)
+            self.assertIn('--no-upgrade',installs[0])
+            self.assertIsNone(re.search(r'\s[a-z0-9.+-]+=\S',installs[0]))
+            self.assertNotRegex(text,r'(?i)allow-unauth|allow-insecure|trusted=yes|no-check-certificate')
+        subprocess.run(['sh','-n',str(out/'start.sh')],check=True)
+        subprocess.run(['bash','-n'],input=short.split('\n\n',1)[1].encode(),check=True)
+
+    def test_short_command_never_runs_a_changed_starter(self):
+        command=(self.root/'bootstrap/START.txt').read_text().split('\n\n',1)[1]
+        for change,expected in ((b'',True),(b'# changed',False)):
+            with self.subTest(change=change):
+                folder=self.root/('run'+str(len(change)));folder.mkdir()
+                (folder/'source').write_bytes((self.root/'bootstrap/start.sh').read_bytes()+change)
+                for name,body in {'apt-get':'exit 0','wget':'cp "$FCA_T/source" start.sh','bash':'touch "$FCA_T/executed"'}.items():
+                    path=folder/name;path.write_text('#!/bin/sh\n'+body+'\n');path.chmod(0o755)
+                env=dict(os.environ,PATH=str(folder)+os.pathsep+os.environ['PATH'],TMPDIR=str(folder),FCA_T=str(folder))
+                result=subprocess.run(['/bin/bash','-c',command],env=env,capture_output=True)
+                self.assertEqual((result.returncode==0,(folder/'executed').exists()),(expected,expected))
 
     def test_bad_signature_stops_before_archive_download(self):
         Path(str(self.archive)+'.sha256.sig').write_bytes(b'x'*64)

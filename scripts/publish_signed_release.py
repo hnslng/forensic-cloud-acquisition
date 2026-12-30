@@ -75,7 +75,7 @@ def main():
         validator.signature(folder/'fca-release.pub',Path(str(final_archive)+'.sha256'),Path(str(final_archive)+'.sha256.sig'))
         expected=work/'expected-bootstrap'
         generate(final_archive,folder/'fca-release.pub',version,expected)
-        for name in ('fca-bootstrap.py','INSTALL.txt','bootstrap-lock.json'):
+        for name in ('fca-bootstrap.py','INSTALL.txt','bootstrap-lock.json','start.sh','START.txt'):
             if (folder/name).read_bytes() != (expected/name).read_bytes():
                 raise SystemExit('Bootstrap oder Startbefehl weicht von der signierten Freigabe ab.')
         # Existing releases are never edited/replaced. Draft remains on failed upload.

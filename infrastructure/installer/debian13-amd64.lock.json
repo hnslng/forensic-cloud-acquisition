@@ -2,21 +2,21 @@
   "debian": "13",
   "architecture": "amd64",
   "baseline_image": {
-    "url": "https://cloud.debian.org/images/cloud/trixie/20261017-2634/debian-13-genericcloud-amd64-20261017-2634.qcow2",
-    "sha512": "ec584ccabfef7120b4c4f7482adf0e615894d9292cedec446b64194b951ebe5dd97c336b5dcbae458333764b0edd516334506017f33c4f2020ef8d38b569ffe3"
+    "url": "https://cloud.debian.org/images/cloud/trixie/20261217-2695/debian-13-genericcloud-amd64-20261217-2695.qcow2",
+    "sha512": "95353a3ba8480eb3560ccbb6cff82738d9d0fb066cc30fff9ce8d6978468f8cb82d5b935b8f150d3f481f33dba62be6b2236e7a79111e33569762269867a2e42"
   },
-  "apt_snapshot": "20261022T000000Z",
+  "apt_snapshot": "20261230T000000Z",
   "direct_packages": {
-    "docker.io": "26.1.5+dfsg1-9+deb13u1",
-    "docker-cli": "26.1.5+dfsg1-9+deb13u1",
+    "docker.io": "26.1.5+dfsg1-9+deb13u1+b1",
+    "docker-cli": "26.1.5+dfsg1-9+deb13u1+b1",
     "docker-compose": "2.26.1-4",
-    "containerd": "1.7.24~ds1-6+deb13u1",
-    "runc": "1.1.15+ds1-2+b4",
-    "nginx": "1.26.3-3+deb13u10",
-    "openssl": "3.5.7-1~deb13u3",
-    "ca-certificates": "20250419",
-    "nginx-common": "1.26.3-3+deb13u10",
-    "libssl3t64": "3.5.7-1~deb13u3",
-    "openssl-provider-legacy": "3.5.7-1~deb13u3"
+    "containerd": "1.7.24~ds1-6+deb13u2",
+    "runc": "1.1.15+ds1-2+deb13u1",
+    "nginx": "1.26.3-3+deb13u12",
+    "openssl": "3.5.10-1~deb13u1",
+    "ca-certificates": "20250419+deb13u1",
+    "nginx-common": "1.26.3-3+deb13u12",
+    "libssl3t64": "3.5.10-1~deb13u1",
+    "openssl-provider-legacy": "3.5.10-1~deb13u1"
   }
 }

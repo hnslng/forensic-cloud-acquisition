@@ -26,9 +26,9 @@ Die Starter-Prüfsumme wurde aus dem geprüften lokalen Quellstand berechnet und
 
 Jedes freigegebene Release erhält eine **eigene `INSTALL.txt` mit genau einem kopierbaren Befehl**. Dieser wird aus dem endgültig signierten Archiv erzeugt. Er enthält die feste Releaseadresse und den SHA-256-Wert des zugehörigen Bootstrap-Programms. Deshalb gibt es bewusst keinen beweglichen `latest`-Befehl und keinen vorab erfundenen Produktions-Prüfwert.
 
-Als root den vollständigen Befehl aus dieser Datei direkt in der Serverkonsole ausführen. Kein `curl | bash`. Kein Klonen des Git-Repositories und kein Docker-Hub-Konto notwendig. Fehlen Python 3 mit Standardbibliothek, OpenSSL oder die öffentlichen CA-Zertifikate, installiert der Befehl die festgelegten direkten Debian-Paketversionen aus den signierten Debian-Quellen. Die zugehörigen Debian-Abhängigkeiten löst APT über seine geprüften Paketmetadaten auf. FCA selbst, Docker, Compose, PostgreSQL, nginx und sämtliche Betriebssystempakete des FCA-Pakets kommen anschließend aus dem signierten, versionierten Offlinepaket; Container werden über ihre Inhalts-ID geladen und nicht beim Serverstart neu gebaut.
+Als root den vollständigen Befehl aus dieser Datei direkt in der Serverkonsole ausführen. Kein `curl | bash`. Kein Klonen des Git-Repositories und kein Docker-Hub-Konto notwendig. Fehlen Python 3 mit Standardbibliothek, OpenSSL oder die öffentlichen CA-Zertifikate, installiert der Befehl sie aus den signierten Debian-Quellen. Ab dem nächsten Release geschieht das ohne feste Versionsnummer, weil Debian alte Versionen entfernt; bereits installierte Pakete werden dabei nicht gezielt aktualisiert (`--no-upgrade`). Die zugehörigen Debian-Abhängigkeiten löst APT über seine geprüften Paketmetadaten auf. FCA selbst, Docker, Compose, PostgreSQL, nginx und sämtliche Betriebssystempakete des FCA-Pakets kommen anschließend aus dem signierten, versionierten Offlinepaket; Container werden über ihre Inhalts-ID geladen und nicht beim Serverstart neu gebaut.
 
-Die vollständigen Paketversionen stehen im signierten Release-Manifest. Ist eine benötigte Bootstrap-Paketversion nicht mehr verfügbar, wird angehalten. Es gibt keinen Rückfall auf einen ungeprüften aktuellen Stand.
+Die vollständigen Paketversionen stehen im signierten Release-Manifest. Bootstrap, Archiv und Manifest von FCA bleiben fest an Prüfsumme und Signatur gebunden; dafür gibt es keinen Rückfall auf einen anderen Stand. Beim bereits veröffentlichten `v0.6.0-rc.1` sind auch die Hilfspakete auf feste Versionen gesetzt. Fehlen diese in Debian, hält der Aufruf an.
 
 ## Geführte Einrichtung
 
@@ -73,10 +73,21 @@ python3 scripts/build_bootstrap.py \
   --output /release/bootstrap
 ```
 
-`0.6.0` ist hier ein Beispiel, kein bereits veröffentlichtes Release. Archiv, `.sha256`, `.sha256.sig`, `fca-bootstrap.py`, `INSTALL.txt` und `bootstrap-lock.json` gehören als Assets in dasselbe Release mit Tag `v0.6.0` des bestehenden Repositories. Keine persönliche GitHub-Anmeldung wird auf den Zielserver übertragen. Der langfristige private Signierschlüssel bleibt ausschließlich auf dem geschützten Release-System; denselben freigegebenen Schlüssel auch für Updates verwenden.
+`0.6.0` ist hier ein Beispiel, kein bereits veröffentlichtes Release. Archiv, `.sha256`, `.sha256.sig`, `fca-bootstrap.py`, `INSTALL.txt`, `start.sh`, `START.txt` und `bootstrap-lock.json` gehören als Assets in dasselbe Release mit Tag `v0.6.0` des bestehenden Repositories. Keine persönliche GitHub-Anmeldung wird auf den Zielserver übertragen. Der langfristige private Signierschlüssel bleibt ausschließlich auf dem geschützten Release-System; denselben freigegebenen Schlüssel auch für Updates verwenden.
 
 Der Offlinepaketbau und die äußere Signaturprüfung sind in [Releasepakete](release-packages.md) beschrieben. Signierte Versionen nach Veröffentlichung niemals unter demselben Namen ersetzen. Bei Änderungen eine neue Version erstellen und erneut testen.
 
 ## Veröffentlichung ohne Signierschlüssel in GitHub
 
 Die Veröffentlichung übernimmt `scripts/publish_signed_release.py` über den kurzlebigen, repositorygebundenen GitHub-Actions-Token. Diesen Token erhält ausschließlich der Veröffentlichungsjob; auf den Zielservern wird er nicht benötigt und nicht hinterlegt. Der Job prüft den erfolgreichen frischen VM-Test und die unveränderten CI-Artefakte, übernimmt das lokal signierte Manifest und stellt das Archiv reproduzierbar wieder her. Veröffentlichung erfolgt nur bei bytegleicher Prüfsumme und gültiger Signatur. Bestehende Releases werden nicht ersetzt. Danach prüft eine weitere frische VM den tatsächlichen öffentlichen GitHub-Befehl ohne Token im Gast.
+
+## Ablauf für den nächsten Kandidaten (`v0.6.0-rc.2`)
+
+Vorbereitet, aber **noch nicht signiert oder veröffentlicht**. Jeder Schritt, der etwas hochlädt, signiert oder veröffentlicht, braucht die Freigabe des Eigentümers.
+
+1. Quellstand hochladen. `Infrastructure checks` und `Fresh Debian installer` (`offline` und `bootstrap`) müssen erfolgreich sein. Laufnummer, Artefaktnummer und Artefakt-Prüfsumme notieren.
+2. Das CI-Artefakt herunterladen und prüfen. Auf dem geschützten Release-System nur Version, Manifest und Signatur mit dem dauerhaften Schlüssel neu erzeugen, wie bei `v0.6.0-rc.1`.
+3. `scripts/build_bootstrap.py` mit dem signierten Archiv ausführen. Es erzeugt auch `start.sh` und den kurzen Aufruf `START.txt`. Ein eigenes Tag wie `installer-v1` ist nicht mehr nötig, weil `start.sh` als Datei im Release liegt.
+4. Den Ordner `releases/v0.6.0-rc.2` samt `publish.json` anlegen. Die Pfade in `.github/workflows/publish-installer.yml` und `scripts/test_fresh_debian.sh` auf diese Version umstellen.
+5. Nach Freigabe hochladen. Der Workflow veröffentlicht das Release und prüft den ausführlichen Befehl in einer frischen VM.
+6. Erst danach den kurzen Aufruf in der README durch `START.txt` ersetzen, `tests/test_short_install.py` und den Modus `short` darauf umstellen und den kurzen Aufruf in einer frischen VM prüfen. `releases/v0.6.0-rc.1`, `start.sh` und das Tag `installer-v1` bleiben unverändert.
