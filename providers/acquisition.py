@@ -40,7 +40,18 @@ def clean_metadata(value):
     if isinstance(value,list): return [clean_metadata(v) for v in value]
     return value
 
-class WebProvider:
+class InventoryObservations:
+    # The worker supplies a committing sink. Offline adapter callers can still
+    # inspect the familiar human-readable limitations.
+    inventory_finding = None
+
+    def note_inventory_gap(self, category, area, object_id, code, detail):
+        if self.inventory_finding is not None:
+            self.inventory_finding(category, area, object_id, code, detail)
+        self.limits.append(detail)
+
+
+class WebProvider(InventoryObservations):
     def __init__(self, provider, case_id, account_id):
         self.provider,self.case_id,self.account_id=provider,case_id,account_id
         self.base = 'https://www.googleapis.com' if provider=='google' else 'https://graph.microsoft.com/v1.0'
@@ -108,13 +119,20 @@ class WebProvider:
         if len(raw)>16*1024*1024: raise ProviderError('Anbieterantwort überschreitet Sicherheitsgrenze.')
         try: return json.loads(raw)
         except ValueError: raise ProviderError('Ungültige Anbieterantwort.') from None
-    def pages(self,url,key):
+    def pages(self,url,key,category='drive',area='root'):
         seen=set()
         while url:
-            if url in seen: raise ProviderError('Wiederholte Anbieterseite; Inventarisierung abgebrochen.')
-            seen.add(url); data=self.json(url)
-            if data.get('incompleteSearch'): self.limits.append('Google meldet eine unvollständige Inventarsuche.')
-            if not isinstance(data.get(key),list): raise ProviderError('Anbieterinventar ist unvollständig.')
+            try:
+                if url in seen: raise ProviderError('Wiederholte Anbieterseite; Inventarisierung abgebrochen.')
+                seen.add(url); data=self.json(url)
+                if not isinstance(data,dict) or not isinstance(data.get(key),list):
+                    raise ProviderError('Anbieterinventar ist unvollständig.')
+            except ProviderError as error:
+                code = 'listing_inaccessible' if isinstance(error, AccessDenied) else 'listing_incomplete'
+                self.note_inventory_gap(category,area,None,code,'Anbieterliste konnte nicht vollständig gelesen werden.')
+                raise
+            if data.get('incompleteSearch'):
+                self.note_inventory_gap(category,area,None,'incomplete_search','Google meldet eine unvollständige Inventarsuche.')
             yield data[key]
             if self.provider=='google':
                 next_token=data.get('nextPageToken')
@@ -129,23 +147,30 @@ class WebProvider:
         queue=[('root','','')]; seen=set()
         while queue:
             identifier,prefix,cloud_prefix=queue.pop(0)
-            if identifier in seen: raise ProviderError('Mehrdeutige Ordnerstruktur; keine vollständige Sicherung möglich.')
+            if identifier in seen:
+                self.note_inventory_gap(category,identifier,None,'ambiguous_folder','Mehrdeutige Ordnerstruktur.')
+                raise ProviderError('Mehrdeutige Ordnerstruktur; keine vollständige Sicherung möglich.')
             seen.add(identifier)
             if self.provider=='google':
                 query={'q':"'"+identifier.replace("'","\\'")+"' in parents and trashed = false",'pageSize':1000,'fields':'nextPageToken,incompleteSearch,files(id,name,mimeType,size,md5Checksum,modifiedTime,createdTime,parents,capabilities,version,description)','supportsAllDrives':'true','includeItemsFromAllDrives':'true'}
                 url=self.base+'/drive/v3/files?'+urlencode(query); key='files'
             else: url=self.base+'/me/drive/'+('root' if identifier=='root' else 'items/'+quote(identifier,safe=''))+'/children?$top=200'; key='value'
-            for rows in self.pages(url,key):
+            for rows in self.pages(url,key,category,identifier):
                 for item in rows:
-                    item_id=item.get('id'); name=item.get('name')
-                    if not isinstance(item_id,str) or not isinstance(name,str): raise ProviderError('Unvollständige Dateimetadaten.')
+                    item_id=item.get('id') if isinstance(item,dict) else None
+                    name=item.get('name') if isinstance(item,dict) else None
+                    if not isinstance(item_id,str) or not item_id or not isinstance(name,str):
+                        self.note_inventory_gap(category,identifier,item_id if isinstance(item_id,str) else None,
+                                                'invalid_metadata','Unvollständige Dateimetadaten.')
+                        raise ProviderError('Unvollständige Dateimetadaten.')
                     rel=prefix+evidence.source_name(name,item_id)
                     folder=item.get('mimeType')=='application/vnd.google-apps.folder' if self.provider=='google' else 'folder' in item
                     metadata=clean_metadata(item)
                     metadata['_rclone_path']=cloud_prefix+name
                     if 'remoteItem' in item or 'package' in item:
+                        self.note_inventory_gap(category,identifier,item_id,'unsupported_object','Verknüpftes oder Paketobjekt nicht gesichert: '+item_id)
                         self.coverage['unsupported_objects']+=1
-                        self.limits.append('Verknüpftes oder Paketobjekt nicht gesichert: '+item_id); continue
+                        continue
                     if folder:
                         queue.append((item_id,rel+'/',cloud_prefix+name+'/'))
                         yield {'id':item_id,'path':rel,'size':0,'directory':True,'metadata':metadata}
@@ -157,19 +182,29 @@ class WebProvider:
                                  'application/vnd.google-apps.presentation':('application/vnd.openxmlformats-officedocument.presentationml.presentation','.pptx'),
                                  'application/vnd.google-apps.drawing':('application/pdf','.pdf')}
                         if mime not in formats:
+                            self.note_inventory_gap(category,identifier,item_id,'unsupported_object','Nicht exportierbares Google-Objekt: '+item_id)
                             self.coverage['unsupported_objects']+=1
-                            self.limits.append('Nicht exportierbares Google-Objekt: '+item_id); continue
+                            continue
                         export,extension=formats[mime]; rel+=extension
                         metadata['_rclone_path']+=extension
                     metadata['export_mime']=export
-                    yield {'id':item_id,'path':rel,'size':int(item.get('size',-1)) if not export else -1,'metadata':metadata}
+                    try:
+                        size=int(item.get('size',-1)) if not export else -1
+                    except (TypeError,ValueError):
+                        self.note_inventory_gap(category,identifier,item_id,'invalid_metadata','Ungültige Dateigröße im Inventar.')
+                        raise ProviderError('Ungültige Dateigröße im Inventar.') from None
+                    yield {'id':item_id,'path':rel,'size':size,'metadata':metadata,'inventory_area':identifier}
     def calendars(self,scope=""):
         if self.provider=="microsoft" and not scope: raise ProviderError("Bitte einen Kalenderzeitraum auswählen.")
         google=self.provider=='google'
         url=self.base+('/calendar/v3/users/me/calendarList?maxResults=250' if google else '/me/calendars?$top=100')
-        for rows in self.pages(url,'items' if google else 'value'):
+        for rows in self.pages(url,'items' if google else 'value','calendar','calendar_list'):
             for calendar in rows:
-                cid=calendar['id']; prefix=evidence.source_name(calendar.get('summary',calendar.get('name','Kalender')),cid)+'/'
+                cid=calendar.get('id') if isinstance(calendar,dict) else None
+                if not isinstance(cid,str) or not cid:
+                    self.note_inventory_gap('calendar','calendar_list',None,'invalid_metadata','Kalenderkennung fehlt im Inventar.')
+                    raise ProviderError('Kalenderkennung fehlt im Inventar.')
+                prefix=evidence.source_name(calendar.get('summary',calendar.get('name','Kalender')),cid)+'/'
                 raw=json.dumps(clean_metadata(calendar),ensure_ascii=False).encode()
                 yield {'id':cid+':calendar','path':prefix+'Kalender.json','size':len(raw),'payload':raw.decode(),'metadata':{'calendar_id':cid,'format':'provider-json'}}
                 events=self.base+('/calendar/v3/calendars/'+quote(cid,safe='')+'/events?maxResults=2500&singleEvents=false&showDeleted=true' if google else '/me/calendars/'+quote(cid,safe='')+'/events?$top=100')
@@ -179,7 +214,7 @@ class WebProvider:
                     try: exclusive_end=(date.fromisoformat(end)+timedelta(days=1)).isoformat()
                     except (ValueError,OverflowError): raise ProviderError('Ungültiges Ende des Kalenderzeitraums.') from None
                     events=self.base+'/me/calendars/'+quote(cid,safe='')+'/calendarView?'+urlencode({'startDateTime':start+'T00:00:00Z','endDateTime':exclusive_end+'T00:00:00Z','$top':100})
-                for page_no,items in enumerate(self.pages(events,'items' if google else 'value')):
+                for page_no,items in enumerate(self.pages(events,'items' if google else 'value','calendar','calendar:'+cid)):
                     raw=json.dumps(clean_metadata(items),ensure_ascii=False).encode()
                     yield {'id':cid+':page:'+str(page_no),'path':prefix+'Termine-'+str(page_no+1)+'.json','size':len(raw),'payload':raw.decode(),'metadata':{'calendar_id':cid,'format':'provider-json','page':page_no+1}}
     def download(self,record,target,reserve,progress):
@@ -209,7 +244,7 @@ class WebProvider:
         if not check.get(version_key) or not meta.get(version_key) or str(check.get(version_key))!=str(meta.get(version_key)):
             raise ProviderError('Quelldatei wurde während der Sicherung verändert. Neuen Sicherungslauf starten.')
 
-class AppleDownload(ICloudSession):
+class AppleDownload(ICloudSession, InventoryObservations):
     _ENDPOINTS=ICloudSession._ENDPOINTS | frozenset(('operations/copyfile','operations/stat','job/status','job/stop','core/stats'))
     def __init__(self,*args,**kwargs):
         super().__init__(*args,**kwargs); self.limits=[]
@@ -222,17 +257,38 @@ class AppleDownload(ICloudSession):
         value=oauth.load(self.scope.case_id,self.scope.account_id)
         if not value.get('account_identifier'):
             raise ProviderError('Für eine nachvollziehbare Kontozuordnung bitte einmal erneut bei iCloud anmelden.')
-        return {'apple_id':value['account_identifier']}
+        # The adapter exposes no stable Apple account ID. Use only continuity of
+        # the same authenticated session while holding the adapter's account lock.
+        import hashlib
+        state_file=self.config_path.parent/'connection.json'
+        state=cloud_auth._read_state(state_file.parent)
+        identity={'apple_id':value['account_identifier']}
+        if state['status']=='connected' and state.get('expires',0)>time.time():
+            info=state_file.stat()
+            generation=f"{info.st_ino}:{info.st_mtime_ns}:{state['expires']}"
+            identity['session_generation']=hashlib.sha256(generation.encode()).hexdigest()
+        return identity
     def inventory(self,category,scope=''):
         queue=[(scope,'')]
         while queue:
             path,prefix=queue.pop(0)
-            result=self._rpc('operations/list',{'fs':self.remote+',service='+category+':','remote':path,'opt':{'recurse':False,'metadata':True}})
-            if not isinstance(result.get('list'),list): raise ProviderError('iCloud-Dateiliste ist unvollständig.')
+            try:
+                result=self._rpc('operations/list',{'fs':self.remote+',service='+category+':','remote':path,'opt':{'recurse':False,'metadata':True}})
+                if not isinstance(result.get('list'),list): raise ProviderError('iCloud-Dateiliste ist unvollständig.')
+            except ProviderError as error:
+                code='listing_inaccessible' if isinstance(error,AccessDenied) else 'listing_incomplete'
+                self.note_inventory_gap(category,path,None,code,'iCloud-Dateiliste konnte nicht vollständig gelesen werden.')
+                raise
             for row in result['list']:
+                if not isinstance(row,dict):
+                    self.note_inventory_gap(category,path,None,'invalid_metadata','Unvollständige iCloud-Dateimetadaten.')
+                    raise ProviderError('Unvollständige iCloud-Dateimetadaten.')
                 name=row.get('Name','')
-                if not name or name in ('.','..') or any(ord(c)<32 or c in '/\\:' for c in name):
-                    self.limits.append('Nicht sicher abbildbarer iCloud-Dateiname ausgelassen.'); continue
+                if not isinstance(name,str) or not name or name in ('.','..') or any(ord(c)<32 or c in '/\\:' for c in name):
+                    object_id=row.get('ID')
+                    self.note_inventory_gap(category,path,object_id if isinstance(object_id,str) else None,
+                                            'unsafe_name','Nicht sicher abbildbarer iCloud-Dateiname ausgelassen.')
+                    continue
                 remote=(path+'/' if path else '')+name
                 relative=prefix+evidence.source_name(name,remote)
                 if row.get('IsDir'):

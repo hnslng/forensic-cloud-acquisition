@@ -419,7 +419,7 @@ function renderClouds() {
     statusColumn.append(
       node(
         "span",
-        job ? jobLabels[job.status] : connectionLabel,
+        job ? (job.source_blocked ? "Gesperrt" : jobLabels[job.status]) : connectionLabel,
         "status-badge " +
           ((job ? job.status === "completed" : connectionStatus === "connected")
             ? "status-success"
@@ -441,10 +441,11 @@ function renderClouds() {
     );
     statusColumn.append(information);
     const progress = node("div", undefined, "acquisition-progress");
+    const displayProgress = acquisitionProgress(job);
     const summary = node("div", undefined, "progress-summary");
     summary.append(
       node("span", job ? formatBytes(job.bytes_done) + " übertragen" : "Noch keine Daten übertragen"),
-      node("span", job ? Number(job.files_discovered ?? 0).toLocaleString("de-DE") + (job.inventory_complete ? " Dateien insgesamt · Erfassung abgeschlossen" : " Dateien erfasst · Dateierfassung noch offen") : ""),
+      node("span", job ? (displayProgress.mode === "files" ? displayProgress.label : Number(job.files_discovered ?? 0).toLocaleString("de-DE") + (job.inventory_complete ? " Dateien insgesamt · Erfassung abgeschlossen" : " Dateien erfasst · Dateierfassung noch offen") + (displayProgress.mode === "bytes" ? " · " + displayProgress.label : "")) : ""),
     );
     const track = node("div", undefined, "progress-track unavailable");
     track.setAttribute("role", "img");
@@ -452,11 +453,17 @@ function renderClouds() {
     if (job) {
       track.classList.remove("unavailable");
       const fill = node("div", undefined, "progress-fill");
-      const percent = job.status === "completed" ? 100 : (job.inventory_complete && job.total_known && job.bytes_total > 0 ? Math.min(99, 100 * job.bytes_done / job.bytes_total) : 0);
-      fill.style.width = percent + "%";
+      fill.style.width = displayProgress.percent === null ? "35%" : displayProgress.percent + "%";
+      track.setAttribute("role", "progressbar");
+      track.setAttribute("aria-valuemin", "0");
+      track.setAttribute("aria-valuemax", "100");
+      track.setAttribute("aria-valuetext", displayProgress.label);
+      track.dataset.progressMode = displayProgress.mode;
+      if (displayProgress.percent !== null) track.setAttribute("aria-valuenow", String(displayProgress.percent));
+      else if (job.status === "running") track.classList.add("indeterminate");
       if (job.status === "completed") fill.style.background = "#47B881";
       track.replaceChildren(fill);
-      track.setAttribute("aria-label", jobLabels[job.status]);
+      track.setAttribute("aria-label", jobLabels[job.status] + " · " + displayProgress.label);
     }
     const metrics = node("div", undefined, "transfer-metrics");
     metrics.append(
@@ -500,14 +507,19 @@ function renderClouds() {
       history.addEventListener("click",()=>showAcquisitionHistory(account).catch(error=>message(error.message)));
       actions.append(history);
     }
-    if (job && activeCase.can_edit && ["queued","running","pausing","paused","failed"].includes(job.status)) {
+    if (job && !job.source_blocked && activeCase.can_edit && ["queued","running","pausing","paused","failed"].includes(job.status)) {
       const action = ["queued","running"].includes(job.status) ? "pause" : "resume";
       const control = node("button", job.status === "pausing" ? "Wird angehalten …" : action === "pause" ? "Pausieren" : "Fortsetzen");
       control.disabled = job.status === "pausing";
       control.addEventListener("click", async () => {
+        const caseId = activeCase.id;
         control.disabled = true;
-        try { await api("/cases/"+activeCase.id+"/acquisitions/"+job.id+"/"+action,{method:"POST",body:"{}"}); await refreshActive(activeCase.id); }
-        catch(error) { message(error.message); control.disabled=false; }
+        try { await api("/cases/"+caseId+"/acquisitions/"+job.id+"/"+action,{method:"POST",body:"{}"}); await refreshActive(caseId); }
+        catch(error) {
+          message(error.message);
+          control.disabled = false;
+          await refreshActive(caseId).catch(() => {});
+        }
       });
       actions.append(control);
     }
@@ -1124,7 +1136,7 @@ async function showAcquisitionHistory(account){
   const labels={queued:"Wartet",running:"Läuft",pausing:"Wird pausiert",paused:"Pausiert",failed:"Fehlgeschlagen",incomplete:"Unvollständig",completed:"Abgeschlossen"};
   for(const job of jobs.filter(job=>job.account_id===account.id)){
     const row=node("article",undefined,"history-entry");
-    row.append(node("h3",({drive:"Dateien",photos:"Fotos",both:"Drive und Fotos",calendar:"Kalender"}[job.category])+" · "+labels[job.status]),node("p",new Date(job.created_at).toLocaleString("de-AT")+" · "+formatBytes(job.bytes_done)),node("code",job.id));
+    row.append(node("h3",({drive:"Dateien",photos:"Fotos",both:"Drive und Fotos",calendar:"Kalender"}[job.category])+" · "+(job.source_blocked ? "Gesperrt" : labels[job.status])),node("p",new Date(job.created_at).toLocaleString("de-AT")+" · "+formatBytes(job.bytes_done)),node("code",job.id));
     if(job.reason)row.append(node("p",job.reason));
     if(!["queued","running","pausing"].includes(job.status)){
       for(const [kind,label] of [["bericht","Sicherungsbericht"],["dateien","Dateien und Prüfsummen"]]){

@@ -42,7 +42,9 @@ def row(job):
 class Synthetic:
     def __init__(self,fail=False):
         self.limits=[];self.active=0;self.maximum=0;self.calls={};self.lock=threading.Lock();self.fail=fail
-    def identity(self):return {"synthetic_account":"synthetic@example.invalid"}
+    def identity(self):
+        return {'id':'synthetic-user','drive_id':'synthetic-drive','drive_type':'personal',
+                'permissionId':'synthetic-google-user','session_generation':'synthetic-apple-session'}
     def inventory(self,*args):
         for i,size in enumerate([0,1,1024,65536,262144,17,8192,99]):
             yield {'id':str(i),'path':'Ordner/datei'+str(i),'size':size,'metadata':{'synthetic_size':size}}

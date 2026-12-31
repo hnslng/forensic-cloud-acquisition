@@ -1,5 +1,40 @@
 # Änderungen
 
+## Testkorrekturen – Entwicklungszweig – 2026-12-30
+
+- Test der Quellsperre im neuen Prozess: Speicherplatzprüfung wie in den übrigen Tests ersetzt. Der 32-MiB-Testspeicher pausierte den Lauf zuvor vor dem Quellvergleich; die Sperre im Programm ist unverändert. Zusätzlich werden Status und erhaltene Quellbindung geprüft.
+- Paketsatz für den Installer wird aus einem festen Zeitpunkt des offiziellen Debian-Archivs geladen und bleibt nach Debian-Aktualisierungen abrufbar. Paketversionen unverändert.
+
+## Vorbereitung v0.6.0-rc.2 – Entwicklungszweig – 2026-12-30
+
+- Debian-Paketsatz auf den Archivstand 30.12.2026 angehoben, einschließlich Sicherheitsaktualisierungen für OpenSSL, nginx, containerd und runc; neues datiertes Testimage. Abnahme in der frischen VM steht aus.
+- Startbefehle künftiger Releases verlangen keine festen Versionen der Debian-Hilfspakete mehr. Prüfsummen, FCA-Signaturen und APT-Prüfung bleiben Pflicht.
+- Neuere Debian-Pakete auf dem Server stoppen Installation, Update und Diagnose nicht mehr. Sie bleiben installiert und werden mit geprüfter und installierter Version gemeldet; ältere oder fehlende Pakete gelten weiterhin als Abweichung.
+- Kurzer Startbefehl und Startskript werden je Release erzeugt. Nichts signiert oder veröffentlicht; `v0.6.0-rc.1` und `installer-v1` unverändert.
+
+## Kurzer geprüfter Installationsstart – installer-v1 – 2026-10-22
+
+- Kurzer Download-/Prüf-/Start-Aufruf gut sichtbar am Anfang der README.
+- Eigene feste SHA-256 für das Startskript, bestehender Bootstrap und signierter Release unverändert.
+- Acht zusätzliche Sicherheitstests und erfolgreiche frische Debian-13-Abnahme über den tatsächlichen öffentlichen GitHub-Aufruf.
+
+## Signierter Online-Bootstrap – 0.6.0-rc.1 – 2026-10-22
+
+- Feste signierte Releaseversion aus dem bestehenden GitHub-Repository, ohne GitHub-Anmeldung am Zielserver.
+- Ein-Befehl-Start mit vorgelagerter Bootstrap-Prüfsumme, Archivsignatur und Integritätskontrolle.
+- Geführte Einrichtung mit optionaler neuer Labor-CA und ausdrücklich bestätigtem leerem Laborordner; kein Partitionieren oder Formatieren.
+- Unveränderter Offlineweg; getrennte Updates und Erhalt bestehender Daten.
+- Veröffentlichung ohne privaten Signierschlüssel in CI; erfolgreiche zusätzliche frische VM-Abnahme über den tatsächlichen öffentlichen GitHub-Befehl.
+
+## Installation und Update – Entwicklungszweig – 2026-10-22
+
+- Interaktiver Debian-13-Paketinstaller und getrennte Updates; vorhandene Laborinstallation wird nicht übernommen.
+- Signierte Offlinepakete mit SHA-256, festen Container-IDs und vollständigem Debian-Abhängigkeitssatz.
+- Diagnose für Dateiintegrität, Dienste, Ressourcen, Berechtigungen, Datenträger und privates HTTPS.
+- Konsistente Backups mit Restoreprobe und bestätigter Programmrollback ohne Zurückschreiben von Beweisdaten.
+- Neue isolierte Debian-VM-Abnahme einschließlich unterbrochener Installation, Updatefehler, Datenerhalt und Neustart.
+- Keine Bereitstellung oder Neuinstallation auf der bestehenden FCA-VM.
+
 ## Stufe B – Entwicklungszweig – 2026-10-22
 
 - Vorhandenen OAuth-/PKCE-Ablauf zusätzlich an Sitzung, Anbieter, Client und Rückkehradresse gebunden.

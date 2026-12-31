@@ -11,7 +11,7 @@ from uuid import UUID, uuid4
 from psycopg.types.json import Jsonb
 
 from backend.db import connect, audit
-from backend import evidence
+from backend import acquisition_provenance as provenance, evidence
 from backend.runtime_limits import ceilings
 from providers.acquisition import open_provider, Retryable, AuthenticationRequired
 from providers.apple.adapter import ProviderError
@@ -19,7 +19,7 @@ from providers.apple.adapter import ProviderError
 STOP=threading.Event()
 CATEGORIES={'apple':('drive','photos','both'),'google':('drive','calendar'),'microsoft':('drive','calendar')}
 LABELS={'queued':'Wartet','running':'Läuft','pausing':'Wird pausiert','paused':'Pausiert','failed':'Fehlgeschlagen','incomplete':'Unvollständig','completed':'Abgeschlossen'}
-PUBLIC="id,case_id,account_id,category,scope_path,status,created_at,started_at,ended_at,bytes_done,bytes_total,files_done,speed,reason,inventory_complete,total_known,(SELECT count(*) FROM acquisition_files f WHERE f.acquisition_id=acquisitions.id) AS files_discovered,(SELECT count(*) FROM acquisition_files f WHERE f.acquisition_id=acquisitions.id AND f.status='completed' AND f.md5 IS NOT NULL) AS md5_done,(SELECT count(*) FROM acquisition_files f WHERE f.acquisition_id=acquisitions.id AND f.status='running') AS files_active,(SELECT file_parallelism FROM acquisition_settings WHERE singleton) AS configured_limit,coalesce((resource_observations->>'transfer_limit')::integer,(SELECT file_parallelism FROM acquisition_settings WHERE singleton)) AS transfer_limit"
+PUBLIC="id,case_id,account_id,category,scope_path,status,created_at,started_at,ended_at,bytes_done,bytes_total,files_done,speed,reason,source_blocked,inventory_complete,total_known,(SELECT count(*) FROM acquisition_files f WHERE f.acquisition_id=acquisitions.id) AS files_discovered,(SELECT count(*) FROM acquisition_files f WHERE f.acquisition_id=acquisitions.id AND f.status='completed' AND f.md5 IS NOT NULL) AS md5_done,(SELECT count(*) FROM acquisition_files f WHERE f.acquisition_id=acquisitions.id AND f.status='running') AS files_active,(SELECT file_parallelism FROM acquisition_settings WHERE singleton) AS configured_limit,coalesce((resource_observations->>'transfer_limit')::integer,(SELECT file_parallelism FROM acquisition_settings WHERE singleton)) AS transfer_limit"
 
 def resources():
     data={}
@@ -145,6 +145,16 @@ def report(job,status,reason=None):
         case=conn.execute('SELECT business_number,name FROM cases WHERE id=%s',(job['case_id'],)).fetchone()
         account=conn.execute('SELECT provider,label FROM cloud_accounts WHERE id=%s',(job['account_id'],)).fetchone()
         current=conn.execute('SELECT * FROM acquisitions WHERE id=%s',(job['id'],)).fetchone()
+        findings=provenance.inventory_findings(conn,job['id'])
+        open_findings=[finding for finding in findings if finding['status']=='offen']
+        inventory_verified=current['inventory_complete'] and not open_findings and not current['limitations']
+        inventory_summary={
+            'unsupported_objects':sum(f['code']=='unsupported_object' for f in findings),
+            'inaccessible_queries':sum(f['code']=='listing_inaccessible' for f in findings),
+            'findings':len(findings),'unresolved':len(open_findings),
+            'resolved':len(findings)-len(open_findings),
+        }
+        observations={**current['resource_observations'],'provider_inventory':inventory_summary}
         ledger=conn.execute("SELECT count(*) AS discovered,coalesce(sum(greatest(size,0)),0) AS discovered_known_bytes,count(*) FILTER (WHERE status='completed') AS completed,coalesce(sum(bytes_done) FILTER (WHERE status='completed'),0) AS secured_bytes,count(*) FILTER (WHERE status='failed' AND coalesce(metadata->>'_fca_outcome','')!='inaccessible') AS failed,coalesce(sum(greatest(size,0)) FILTER (WHERE status='failed' AND coalesce(metadata->>'_fca_outcome','')!='inaccessible'),0) AS failed_known_bytes,count(*) FILTER (WHERE metadata->>'_fca_outcome'='inaccessible' AND status!='completed') AS inaccessible,coalesce(sum(greatest(size,0)) FILTER (WHERE metadata->>'_fca_outcome'='inaccessible' AND status!='completed'),0) AS inaccessible_known_bytes,count(*) FILTER (WHERE status IN ('queued','running','pausing')) AS pending,count(*) FILTER (WHERE size<0) AS unknown_size FROM acquisition_files WHERE acquisition_id=%s",(job['id'],)).fetchone()
         ledger={key:int(value) for key,value in ledger.items()}
         manifest=directory/'Dateien.jsonl'; temp=directory/'Dateien.jsonl.tmp'
@@ -161,15 +171,22 @@ def report(job,status,reason=None):
             handle.flush(); os.fsync(handle.fileno())
         os.replace(temp,manifest)
         value={'sicherungs_id':str(job['id']),'fall':case,'bearbeiter':job['operator_initials'],
-               'konto':dict(account,account_id=str(job['account_id']),kennung=current['account_identity']), 'ressourcen':current['resource_observations'], 'beginn':current['started_at'],'ende':current['ended_at'],
+               'konto':dict(account,account_id=str(job['account_id']),kennung=current['account_identity']), 'ressourcen':observations, 'beginn':current['started_at'],'ende':current['ended_at'],
                'methode':('Rclone v1.75.2 iCloud-Webschnittstelle (nicht öffentliche Apple-API)' if account['provider']=='apple' else ('Offizielle Kalender-REST-API und OAuth 2.0 (lesend)' if job['category']=='calendar' else 'Offizielle REST-Inventarisierung, FCA OAuth 2.0/PKCE, Rclone v1.75.2 Dateitransport (lesend)')),
                'kategorien':['drive','photos'] if job['category']=='both' else [job['category']],'kategorie':job['category'],'umfang':job['scope_path'] or 'zugänglicher Standardbereich laut Anbieterdefinition',
                'status':status,'grund':reason,'dateien':ledger['completed'],'bytes':ledger['secured_bytes'],
                'uebertragene_bytes_einschliesslich_teiluebertragungen':current['bytes_done'],
-               'umfangsbilanz':dict(ledger,inventory_complete=current['inventory_complete'],entire_account_complete=False,
-                                    provider_inventory=current['resource_observations'].get('provider_inventory',{})),
+               'umfangsbilanz':dict(ledger,inventory_complete=current['inventory_complete'],inventory_verified=inventory_verified,
+                                    entire_account_complete=False,
+                                    provider_inventory=inventory_summary),
                'datenbereiche':coverage(account['provider'],job['category'],current['inventory_complete']),
-               'inventar_abgeschlossen':current['inventory_complete'],'einschraenkungen':current['limitations'],
+               'inventar_abgeschlossen':current['inventory_complete'],
+               'einschraenkungen':current['limitations']+[f['detail'] for f in open_findings],
+               'inventarbefunde':{
+                   'fall_id':str(job['case_id']),'sicherungs_id':str(job['id']),
+                   'provider':account['provider'],'quellbindung':current['source_identity'],
+                   'scope_path':current['scope_path'],'befunde':findings,
+               },
                'manifest_sha256':evidence.sha256(manifest),'pruefung':'MD5 und SHA-256 lokal (historische Dateien ohne MD5 bis zur erneuten Prüfung gekennzeichnet), Größenprüfung; Anbieterprüfsumme sofern verfügbar. Keine kryptografische Herkunftsbestätigung.',
                'hinweis':'Lebendes Cloud-System, keine atomare Momentaufnahme. Nicht zugängliche oder außerhalb des gewählten Bereichs liegende Kategorien sind nicht enthalten.'}
         if account['provider']!='apple':
@@ -188,6 +205,7 @@ def coverage(provider,category,inventory_complete):
 
 def discover_files(job, adapter, config, cancel):
     identifier=job['id']
+    adapter.inventory_finding=lambda *finding: provenance.record_gap(identifier,*finding)
     def entries():
         if job['category']!='both':
             yield from adapter.inventory(job['category'],job['scope_path']);return
@@ -207,26 +225,42 @@ def discover_files(job, adapter, config, cancel):
             continue
         metadata=entry['metadata']
         if 'payload' in entry: metadata={**metadata,'payload':entry['payload']}
+        if 'inventory_area' in entry: metadata={**metadata,'_fca_inventory_area':entry['inventory_area']}
         with connect() as conn:
-            conn.execute('INSERT INTO acquisition_files(acquisition_id,source_id,relative_path,metadata,size) VALUES (%s,%s,%s,%s,%s) ON CONFLICT(acquisition_id,source_id) DO NOTHING',
+            conn.execute('INSERT INTO acquisition_files(acquisition_id,source_id,relative_path,metadata,size,inventory_observed_at) VALUES (%s,%s,%s,%s,%s,clock_timestamp()) ON CONFLICT(acquisition_id,source_id) DO NOTHING',
                          (identifier,entry['id'],entry['path'],Jsonb(metadata),entry['size']))
-    with connect() as conn: conn.execute('UPDATE acquisitions SET inventory_complete=true,total_known=NOT EXISTS(SELECT 1 FROM acquisition_files WHERE acquisition_id=%s AND size<0),limitations=%s WHERE id=%s',(identifier,Jsonb(adapter.limits),identifier))
+    with connect() as conn:
+        conn.execute('UPDATE acquisitions SET inventory_complete=true,total_known=NOT EXISTS(SELECT 1 FROM acquisition_files WHERE acquisition_id=%s AND size<0) WHERE id=%s',(identifier,identifier))
 
 def run_job(identifier):
+    with connect() as conn:
+        row=conn.execute('SELECT account_id FROM acquisitions WHERE id=%s',(identifier,)).fetchone()
+    if row:
+        with provenance.account_guard(row['account_id']) as held:
+            if held:
+                _run_job(identifier)
+
+def _run_job(identifier):
     last=deque(); cancel=threading.Event(); cancel.throttled_until=0
     job=None
+    source_verified=False
     try:
         with connect() as conn:
-            job=conn.execute('SELECT j.*,a.provider FROM acquisitions j JOIN cloud_accounts a ON a.id=j.account_id WHERE j.id=%s',(identifier,)).fetchone()
+            job=conn.execute('SELECT j.*,a.provider FROM acquisitions j JOIN cloud_accounts a ON a.id=j.account_id WHERE j.id=%s FOR UPDATE OF j',(identifier,)).fetchone()
+            if not job or job['status']!='queued' or job['source_blocked']: return
             config=settings(conn)
             last.append((time.monotonic(),int(job['bytes_done'])))
+            conn.execute("UPDATE acquisitions SET status='running',started_at=coalesce(started_at,now()),ended_at=NULL,reason=NULL,heartbeat=now() WHERE id=%s",(identifier,))
+        with connect() as conn:
             if not allowed(conn,job): raise evidence.StorageError('Fallberechtigung wurde entzogen.')
-            claimed=conn.execute("UPDATE acquisitions SET status='running',started_at=coalesce(started_at,now()),ended_at=NULL,reason=NULL,heartbeat=now() WHERE id=%s AND status='queued' RETURNING id",(identifier,)).fetchone()
-            if not claimed: return
+        if job['source_identity'] is None: raise provenance.SourceIdentityError(provenance.LEGACY_SOURCE)
         evidence.space(config['reserve_bytes'])
         with open_provider(job['provider'],job['case_id'],job['account_id'],job['category']) as adapter:
             identity=adapter.identity()
-            with connect() as conn: conn.execute('UPDATE acquisitions SET account_identity=%s,resource_observations=%s WHERE id=%s',(Jsonb(identity),Jsonb(resources()),identifier))
+            with connect() as conn:
+                provenance.bind_source(conn,job,identity)
+                conn.execute('UPDATE acquisitions SET resource_observations=%s WHERE id=%s',(Jsonb(resources()),identifier))
+            source_verified=True
             # Revalidate completed files too: a restart cannot silently skip damaged evidence.
             with connect() as conn:
                 conn.execute("UPDATE acquisition_files SET status='queued' WHERE acquisition_id=%s AND status IN ('running','failed')",(identifier,))
@@ -268,8 +302,6 @@ def run_job(identifier):
                                     with connect() as conn: conn.execute("UPDATE acquisition_files SET status='failed',reason=%s,metadata=metadata || %s WHERE id=%s",(reason,Jsonb({'_fca_outcome':getattr(error,'outcome','transfer_failed')}),row['id']))
                             with connect() as conn:
                                 config=settings(conn)
-                                if hasattr(adapter,'coverage'):
-                                    conn.execute('UPDATE acquisitions SET resource_observations=resource_observations || %s WHERE id=%s',(Jsonb({'provider_inventory':adapter.coverage}),identifier))
                                 limited=time.monotonic()<max(cancel.throttled_until,getattr(adapter,'throttled_until',0))
                                 limit=1 if limited else config['file_parallelism']
                                 if limit!=previous_limit:
@@ -289,14 +321,22 @@ def run_job(identifier):
                         cancel.set() # stop sibling transfers and producer before closing the provider
             with connect() as conn:
                 failed=conn.execute("SELECT count(*) AS n FROM acquisition_files WHERE acquisition_id=%s AND status!='completed'",(identifier,)).fetchone()['n']
-                current=conn.execute('SELECT limitations FROM acquisitions WHERE id=%s',(identifier,)).fetchone()
-                status='incomplete' if failed or current['limitations'] else 'completed'
+                current=conn.execute('SELECT limitations,inventory_complete,status FROM acquisitions WHERE id=%s FOR UPDATE',(identifier,)).fetchone()
+                if current['status']!='running': raise evidence.StorageError('Sicherung unterbrochen.')
+                provenance.resolve_verified_objects(conn,identifier)
+                unresolved=provenance.has_open_findings(conn,identifier)
+                status='incomplete' if failed or current['limitations'] or unresolved or not current['inventory_complete'] else 'completed'
                 totals(conn,identifier,last)
                 conn.execute('UPDATE acquisitions SET ended_at=now(),speed=0 WHERE id=%s',(identifier,))
             report(job,status)
             with connect() as conn:
                 conn.execute('UPDATE acquisitions SET status=%s WHERE id=%s',(status,identifier))
                 audit(conn,None,'acquisition_'+status,job['case_id'],job['operator_initials'],{'acquisition_id':str(identifier)})
+    except provenance.SourceIdentityError as error:
+        # Existing evidence is deliberately left byte-identical. The queue and
+        # audit expose the refusal even if the last report still describes a pause.
+        with connect() as conn:
+            provenance.block_source(conn,job,str(error))
     except Exception as error:
         if os.environ.get('FCA_TEST_RERAISE')=='1' and os.environ.get('FCA_DB_NAME')=='fca_test_phase1' and not isinstance(error,(evidence.StorageError,ProviderError)):
             raise
@@ -312,11 +352,9 @@ def run_job(identifier):
             totals(conn,identifier,last)
             if hasattr(error,'resource_observation'):
                 conn.execute('UPDATE acquisitions SET resource_observations=resource_observations || %s WHERE id=%s',(Jsonb({'last_memory_pressure':error.resource_observation}),identifier))
-            if 'adapter' in locals() and hasattr(adapter,'coverage'):
-                conn.execute('UPDATE acquisitions SET resource_observations=resource_observations || %s WHERE id=%s',(Jsonb({'provider_inventory':adapter.coverage}),identifier))
             conn.execute("UPDATE acquisitions SET status=%s,reason=%s,ended_at=CASE WHEN %s='queued' THEN NULL ELSE now() END,speed=0 WHERE id=%s",(status,reason,status,identifier))
             if job: audit(conn,None,'acquisition_'+status,job['case_id'],job['operator_initials'],{'acquisition_id':str(identifier),'reason':reason})
-        if job:
+        if job and (source_verified or job['source_identity']=={}):
             try: report(job,status,reason)
             except Exception: pass # DB records retain all evidence if disk is unavailable/full.
 
